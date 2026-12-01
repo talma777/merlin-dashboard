@@ -126,6 +126,7 @@ const f = (orgId: string) => `/filings/orgs/${orgId}`;
 export const filingsApi = {
   signup: (dto: { email: string; password: string; fullName: string; razonSocial: string; cuit: string }) =>
     api.post('/filings/signup', dto).then(r => r.data),
+  capabilities: () => api.get('/filings/capabilities').then(r => r.data as { autoUpload: boolean }),
   regimes: () => api.get('/filings/regimes').then(r => r.data),
   org: (orgId: string) => api.get(f(orgId)).then(r => r.data),
   updateOrg: (orgId: string, dto: Record<string, unknown>) => api.patch(f(orgId), dto).then(r => r.data),
@@ -146,9 +147,13 @@ export const filingsApi = {
     api.post(`${f(orgId)}/filings/${id}/submission`, dto).then(r => r.data),
   result: (orgId: string, id: string, dto: { result: 'ACCEPTED' | 'REJECTED'; cup?: string; lote?: string; message?: string }) =>
     api.post(`${f(orgId)}/filings/${id}/result`, dto).then(r => r.data),
-  cancel: (orgId: string, id: string) => api.post(`${f(orgId)}/filings/${id}/cancel`).then(r => r.data),
+  cancel: (orgId: string, id: string, dto: { confirmNotSubmitted?: boolean } = {}) =>
+    api.post(`${f(orgId)}/filings/${id}/cancel`, dto).then(r => r.data),
   /** Envío automático a www3 (asíncrono: responde 202 y lo hace el worker). */
   upload: (orgId: string, id: string, dto: { dryRun?: boolean; confirmNotSubmitted?: boolean }) =>
     api.post(`${f(orgId)}/filings/${id}/upload`, dto).then(r => r.data),
   syncStatus: (orgId: string, id: string) => api.post(`${f(orgId)}/filings/${id}/sync-status`).then(r => r.data),
+  /** Solo staff de Merlin. */
+  adminOrgs: () => api.get('/filings/admin/orgs').then(r => r.data),
+  adminVerifyOrg: (orgId: string) => api.post(`/filings/admin/orgs/${orgId}/verify`).then(r => r.data),
 };

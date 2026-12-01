@@ -50,6 +50,7 @@ function EntityDataCard({ org, orgId, isOrgAdmin }: { org: Organization; orgId: 
               <Label htmlFor="pspNumber">Número de inscripción en el Registro de PSP (el que figura en tu certificado, por ej. 34752)</Label>
               <Input id="pspNumber" inputMode="numeric" value={form.pspNumber} disabled={!isOrgAdmin}
                 onChange={(e) => setForm({ ...form, pspNumber: e.target.value.replace(/\D/g, '') })} />
+              <p className="text-xs text-slate-500">Es obligatorio para presentar por el formulario web (tarifario 26.7 y 79.1).</p>
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="codigoSujeto">Código de sujeto (opcional)</Label>

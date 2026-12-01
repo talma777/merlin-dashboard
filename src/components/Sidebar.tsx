@@ -39,10 +39,20 @@ const PSP_NAV_GROUPS = [
   },
 ];
 
+/** Solo staff (rol ADMIN): verificación de organizaciones PSP. */
+const STAFF_FILINGS_GROUP = {
+  label: 'Regímenes informativos',
+  items: [{ to: '/filings/admin', label: 'Verificar PSP', icon: FileCheck2 }],
+};
+
 export default function Sidebar() {
   const location = useLocation();
   const { user, logout } = useAuthStore();
-  const navGroups = user?.role === 'PSP_USER' ? PSP_NAV_GROUPS : NAV_GROUPS;
+  const navGroups = user?.role === 'PSP_USER'
+    ? PSP_NAV_GROUPS
+    : user?.role === 'ADMIN'
+      ? [...NAV_GROUPS, STAFF_FILINGS_GROUP]
+      : NAV_GROUPS;
 
   return (
     <aside

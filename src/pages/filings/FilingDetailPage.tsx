@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Download } from 'lucide-react';
 import { filingsApi } from '@/lib/api';
 import {
-  CHANNEL_LABEL, FILING_STATUS, FilingDetail, FilingSummary, WEB_FORM_REGIMEN, errMsg, fmtIso, fmtPeriodo, useOrg,
+  CHANNEL_LABEL, FILING_STATUS, FilingDetail, FilingSummary, Organization, WEB_FORM_REGIMEN, errMsg, fmtIso, fmtPeriodo, useCapabilities, useOrg,
 } from '@/lib/filings';
 import { formatDate, formatFileSize } from '@/lib/utils';
 import { Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, Label, Select, Spinner, Textarea } from '@/components/ui';
@@ -21,12 +21,20 @@ export default function FilingDetailPage() {
     queryFn: () => filingsApi.get(orgId!, id!),
     enabled: !!orgId && !!id,
     refetchInterval: (query) =>
-      Date.now() < pollUntil.current || query.state.data?.status === 'UPLOADING' ? 3000 : false,
+      Date.now() < pollUntil.current || query.state.data?.status === 'UPLOADING' || query.state.data?.uploadPending ? 3000 : false,
   });
+  const org = useQuery<Organization>({ queryKey: ['org', orgId], queryFn: () => filingsApi.org(orgId!), enabled: !!orgId });
+  const caps = useCapabilities();
+  const autoUpload = !!caps.data?.autoUpload;
+  // Mientras carga no se bloquea nada: el backend igual rechaza si la organización no está verificada.
+  const verified = org.data ? !!org.data.verifiedAt : true;
   // Las demás presentaciones del mismo período (una por canal), del listado.
   const all = useQuery<FilingSummary[]>({ queryKey: ['filings', orgId], queryFn: () => filingsApi.list(orgId!), enabled: !!orgId });
   const [confirmedNotSent, setConfirmedNotSent] = useState(false);
   const [dryRunDone, setDryRunDone] = useState(false);
+  // Cada nuevo intento invalida la verificación anterior en el BCRA.
+  const attempts = q.data?.attempts;
+  useEffect(() => { setConfirmedNotSent(false); }, [attempts]);
 
   const [accepted, setAccepted] = useState(false);
   const [tracking, setTracking] = useState('');
@@ -42,6 +50,9 @@ export default function FilingDetailPage() {
   };
   const approve = useMutation({ mutationFn: () => filingsApi.approve(orgId!, id!, { packageSha256: q.data!.payloadSha256, declarationAccepted: accepted }), onSuccess: refresh });
   const submission = useMutation({ mutationFn: () => filingsApi.submission(orgId!, id!, tracking.trim() ? { trackingNumber: tracking.trim() } : {}), onSuccess: refresh });
+  const confirmSubmission = () => {
+    if (window.confirm('¿Confirmás que ya subiste el archivo al BCRA? Esto marca la presentación como recibida.')) submission.mutate();
+  };
   const finish = useMutation({
     mutationFn: () => filingsApi.result(orgId!, id!, { result, cup: cup || undefined, lote: lote || undefined, message: message || undefined }),
     onSuccess: refresh,
@@ -61,7 +72,7 @@ export default function FilingDetailPage() {
       qc.invalidateQueries({ queryKey: key });
     },
   });
-  const cancel = useMutation({ mutationFn: () => filingsApi.cancel(orgId!, id!), onSuccess: refresh });
+  const cancel = useMutation({ mutationFn: (dto: { confirmNotSubmitted?: boolean }) => filingsApi.cancel(orgId!, id!, dto), onSuccess: refresh });
   const download = useMutation({
     mutationFn: () => filingsApi.download(orgId!, id!),
     onSuccess: (d) => window.open(d.url, '_blank', 'noopener'),
@@ -71,11 +82,13 @@ export default function FilingDetailPage() {
   if (q.isError || !q.data) return <div className="p-8"><Alert variant="danger">{errMsg(q.error)}</Alert></div>;
   const f = q.data;
   const st = FILING_STATUS[f.status];
-  const ambiguous = f.status === 'FAILED' && !!f.failureReason?.startsWith('AMBIGUO:');
+  const ambiguous = f.status === 'FAILED' && f.ambiguous;
+  const pending = f.uploadPending;
   const isMft = f.channel === 'MFT';
   const others = (all.data ?? []).filter((o) => o.periodo === f.periodo && o.id !== f.id);
   const fileWord = isMft ? 'el ZIP' : 'el PDF';
-  const canCancel = canWrite && ['PENDING_APPROVAL', 'QUEUED', 'FAILED', 'READY'].includes(f.status);
+  const canCancel = canWrite && !pending && !ambiguous && ['PENDING_APPROVAL', 'QUEUED', 'FAILED', 'READY'].includes(f.status);
+  const acceptNeedsRef = result === 'ACCEPTED' && !f.bcraTrackingNumber && !cup.trim();
 
   return (
     <div className="p-8 max-w-4xl mx-auto space-y-6">
@@ -113,7 +126,12 @@ export default function FilingDetailPage() {
           {f.skipped.map((s) => <p key={s.regimeKey}>{s.reason}</p>)}
         </Alert>
       )}
-      {f.failureReason && <Alert variant="danger">{f.failureReason}</Alert>}
+      {f.failureReason && !ambiguous && <Alert variant="danger">{f.failureReason}</Alert>}
+      {!verified && (
+        <Alert variant="warning">
+          Tu organización está pendiente de verificación por Merlin; hasta entonces no podés aprobar ni enviar.
+        </Alert>
+      )}
 
       {/* ── Aprobación ── */}
       {f.status === 'PENDING_APPROVAL' && (
@@ -130,94 +148,141 @@ export default function FilingDetailPage() {
                   <span>Leí y acepto esta declaración jurada. Autorizo la presentación “sin movimiento”.</span>
                 </label>
                 {approve.isError && <Alert variant="danger">{errMsg(approve.error)}</Alert>}
-                <Button onClick={() => approve.mutate()} disabled={!accepted} loading={approve.isPending}>Aprobar y declarar</Button>
+                <Button onClick={() => approve.mutate()} disabled={!accepted || !verified} loading={approve.isPending}>Aprobar y declarar</Button>
               </>
             ) : (
               <Alert variant="info">Solo el administrador de la organización puede aprobar la declaración.</Alert>
             )}
+            {canWrite && (
+              <div className="flex items-center gap-3">
+                <Button variant="secondary" onClick={() => download.mutate()} loading={download.isPending}>
+                  <Download className="w-4 h-4" /> Ver archivo
+                </Button>
+                <span className="text-xs text-slate-500">Podés revisar {fileWord} antes de aprobar.</span>
+              </div>
+            )}
+            {download.isError && <Alert variant="danger">{errMsg(download.error)}</Alert>}
           </CardContent>
         </Card>
       )}
 
-      {/* ── Envío al BCRA (modo asistido) ── */}
+      {/* ── Envío al BCRA ── */}
       {(f.status === 'QUEUED' || f.status === 'FAILED') && (
         <Card>
           <CardHeader><CardTitle>Enviar al BCRA</CardTitle></CardHeader>
           <CardContent className="space-y-4">
-            {isMft ? (
-              <ol className="list-decimal list-inside text-sm text-slate-300 space-y-1">
-                <li>Descargá el ZIP.</li>
-                <li>Entrá a mft.bcra.gob.ar con el mismo usuario y clave que usás en www3.</li>
-                <li>Tocá “Cargar” y elegí el ZIP (solo se aceptan archivos .zip).</li>
-                <li>
-                  El número de seguimiento no aparece en pantalla: te llega por mail al email de la entidad y lo ves en
-                  “Seguimiento de presentaciones” de www3. Cuando lo tengas, registralo acá.
-                </li>
-              </ol>
+            {pending ? (
+              <Alert variant="info">Hay un envío en curso. Merlin lo está cargando en el BCRA; esta pantalla se actualiza sola.</Alert>
             ) : (
-              <div className="space-y-2">
-                <ol className="list-decimal list-inside text-sm text-slate-300 space-y-1">
-                  <li>Descargá el PDF.</li>
-                  <li>Entrá a www3.bcra.gob.ar, andá a “Carga de Información” y completá el formulario con estos datos:</li>
-                </ol>
-                <dl className="ml-6 grid grid-cols-[10rem_1fr] gap-y-1 text-sm bg-slate-900/60 border border-slate-800 rounded-lg p-3">
-                  <dt className="text-slate-500">Régimen</dt><dd className="text-slate-200">{WEB_FORM_REGIMEN}</dd>
-                  <dt className="text-slate-500">Fecha de la información</dt><dd className="text-slate-200">{fmtIso(f.periodo)}</dd>
-                  <dt className="text-slate-500">Opera</dt><dd className="text-slate-200">SI</dd>
-                  <dt className="text-slate-500">Tipo</dt><dd className="text-slate-200">{f.tipo === 'NORMAL' ? 'Normal' : 'Rectificativa'}</dd>
-                  <dt className="text-slate-500">Archivo a adjuntar</dt><dd className="text-slate-200 font-mono">{f.payloadFilename}</dd>
-                </dl>
-                <ol className="list-decimal list-inside text-sm text-slate-300 space-y-1" start={3}>
-                  <li>Confirmá el envío y registrá acá el resultado cuando lo veas en “Consulta de información presentada”.</li>
-                </ol>
-              </div>
+              <>
+                {ambiguous ? (
+                  <Alert variant="warning">
+                    <p className="mb-2">
+                      <strong>Atención:</strong> el clic de envío se hizo pero no hay confirmación: revisá en el BCRA si figura
+                      (en {isMft ? '“Seguimiento de presentaciones”' : '“Consulta de información presentada”'} de www3). No
+                      reintentes ni canceles hasta verificarlo, porque podrías presentarla dos veces.
+                    </p>
+                    {f.failureReason && <p className="mb-2 text-xs opacity-80">{f.failureReason}</p>}
+                    <p>
+                      Si <strong>sí</strong> figura, tocá “Registrar que SÍ llegó”. Si <strong>no</strong> figura, confirmalo abajo para
+                      poder {autoUpload ? 'reintentar o ' : ''}cancelar.
+                    </p>
+                  </Alert>
+                ) : isMft ? (
+                  <ol className="list-decimal list-inside text-sm text-slate-300 space-y-1">
+                    <li>Descargá el ZIP.</li>
+                    <li>Entrá a mft.bcra.gob.ar con el mismo usuario y clave que usás en www3.</li>
+                    <li>Tocá “Cargar” y elegí el ZIP (solo se aceptan archivos .zip).</li>
+                    <li>
+                      El número de seguimiento no aparece en pantalla: te llega por mail al email de la entidad y lo ves en
+                      “Seguimiento de presentaciones” de www3. Cuando lo tengas, registralo acá.
+                    </li>
+                  </ol>
+                ) : (
+                  <div className="space-y-2">
+                    <ol className="list-decimal list-inside text-sm text-slate-300 space-y-1">
+                      <li>Descargá el PDF.</li>
+                      <li>Entrá a www3.bcra.gob.ar, andá a “Carga de Información” y completá el formulario con estos datos:</li>
+                    </ol>
+                    <dl className="ml-6 grid grid-cols-[10rem_1fr] gap-y-1 text-sm bg-slate-900/60 border border-slate-800 rounded-lg p-3">
+                      <dt className="text-slate-500">Régimen</dt><dd className="text-slate-200">{WEB_FORM_REGIMEN}</dd>
+                      <dt className="text-slate-500">Fecha de la información</dt><dd className="text-slate-200">{fmtIso(f.periodo)}</dd>
+                      <dt className="text-slate-500">Opera</dt><dd className="text-slate-200">SI</dd>
+                      <dt className="text-slate-500">Tipo</dt><dd className="text-slate-200">{f.tipo === 'NORMAL' ? 'Normal' : 'Rectificativa'}</dd>
+                      <dt className="text-slate-500">Archivo a adjuntar</dt><dd className="text-slate-200 font-mono">{f.payloadFilename}</dd>
+                    </dl>
+                    <ol className="list-decimal list-inside text-sm text-slate-300 space-y-1" start={3}>
+                      <li>Confirmá el envío y registrá acá el resultado cuando lo veas en “Consulta de información presentada”.</li>
+                    </ol>
+                  </div>
+                )}
+                {canWrite && (
+                  <div className="flex flex-wrap items-center gap-3">
+                    {!ambiguous && (
+                      <Button variant="secondary" onClick={() => download.mutate()} loading={download.isPending}>
+                        <Download className="w-4 h-4" /> {isMft ? 'Descargar ZIP' : 'Descargar PDF'}
+                      </Button>
+                    )}
+                    {autoUpload && (
+                      <>
+                        <Button onClick={() => requestUpload.mutate({ confirmNotSubmitted: ambiguous && confirmedNotSent })}
+                          disabled={!verified || (ambiguous && !confirmedNotSent)} loading={requestUpload.isPending}>
+                          {ambiguous ? 'Reintentar envío con Merlin' : 'Enviar con Merlin'}
+                        </Button>
+                        {!ambiguous && (
+                          <Button variant="outline" onClick={() => requestUpload.mutate({ dryRun: true })} disabled={!verified}>
+                            Probar sin enviar
+                          </Button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+                {autoUpload && !ambiguous && canWrite && (
+                  <p className="text-xs text-slate-500">
+                    {isMft
+                      ? '“Probar sin enviar” entra a mft.bcra.gob.ar y llega hasta la pantalla de carga, pero no selecciona el archivo ni envía nada.'
+                      : '“Probar sin enviar” completa el formulario web con los datos de la organización, pero no adjunta el archivo ni envía nada.'}
+                  </p>
+                )}
+                {requestUpload.isError && <Alert variant="danger">{errMsg(requestUpload.error)}</Alert>}
+                {requestUpload.isSuccess && (
+                  <Alert variant="info">
+                    {dryRunDone
+                      ? isMft
+                        ? 'Prueba en curso: Merlin entra al MFT y llega hasta la pantalla de carga, sin seleccionar el archivo ni enviarlo. El resultado aparece en el historial.'
+                        : 'Prueba en curso: Merlin completa el formulario web sin adjuntar el archivo ni enviarlo. El resultado aparece en el historial.'
+                      : 'Envío en curso: Merlin lo está cargando en www3. Esta pantalla se actualiza sola.'}
+                  </Alert>
+                )}
+                {download.isError && <Alert variant="danger">{errMsg(download.error)}</Alert>}
+                {canWrite && (
+                  <div className="flex items-end gap-3">
+                    <div className="flex-1 space-y-1.5">
+                      <Label htmlFor="tracking">Número de seguimiento (si ya lo tenés)</Label>
+                      <Input id="tracking" value={tracking} onChange={(e) => setTracking(e.target.value)} />
+                    </div>
+                    <Button onClick={confirmSubmission} loading={submission.isPending}>
+                      {ambiguous ? 'Registrar que SÍ llegó' : 'Registrar recepción'}
+                    </Button>
+                  </div>
+                )}
+                {submission.isError && <Alert variant="danger">{errMsg(submission.error)}</Alert>}
+                {ambiguous && canWrite && (
+                  <div className="space-y-3 border-t border-slate-800 pt-4">
+                    <label className="flex items-start gap-2 text-sm text-slate-300">
+                      <input type="checkbox" className="mt-1" checked={confirmedNotSent} onChange={(e) => setConfirmedNotSent(e.target.checked)} />
+                      <span>Confirmo que NO figura en el BCRA.</span>
+                    </label>
+                    {cancel.isError && <Alert variant="danger">{errMsg(cancel.error)}</Alert>}
+                    <Button variant="outline" disabled={!confirmedNotSent} loading={cancel.isPending}
+                      onClick={() => cancel.mutate({ confirmNotSubmitted: true })}>
+                      Cancelar presentación
+                    </Button>
+                  </div>
+                )}
+              </>
             )}
-            {canWrite && (
-              <div className="flex flex-wrap items-center gap-3">
-                <Button variant="secondary" onClick={() => download.mutate()} loading={download.isPending}>
-                  <Download className="w-4 h-4" /> {isMft ? 'Descargar ZIP' : 'Descargar PDF'}
-                </Button>
-                <Button onClick={() => requestUpload.mutate({ confirmNotSubmitted: ambiguous && confirmedNotSent })}
-                  disabled={ambiguous && !confirmedNotSent} loading={requestUpload.isPending}>
-                  {ambiguous ? 'Reintentar envío con Merlin' : 'Enviar con Merlin'}
-                </Button>
-                <Button variant="outline" onClick={() => requestUpload.mutate({ dryRun: true })} disabled={ambiguous}>
-                  Probar sin enviar
-                </Button>
-              </div>
-            )}
-            {ambiguous && canWrite && (
-              <Alert variant="warning">
-                <p className="mb-2">
-                  El intento anterior quedó en estado <strong>ambiguo</strong>: el BCRA pudo haber recibido {fileWord}. Antes de
-                  reintentar, verificá en {isMft ? '“Seguimiento de presentaciones”' : '“Consulta de información presentada”'} de www3
-                  que <strong>no</strong> figure. Si sí figura, registrá abajo su número de seguimiento en lugar de reintentar.
-                </p>
-                <label className="flex items-start gap-2">
-                  <input type="checkbox" className="mt-1" checked={confirmedNotSent} onChange={(e) => setConfirmedNotSent(e.target.checked)} />
-                  <span>Verifiqué en www3 que esta presentación NO fue recibida.</span>
-                </label>
-              </Alert>
-            )}
-            {requestUpload.isError && <Alert variant="danger">{errMsg(requestUpload.error)}</Alert>}
-            {requestUpload.isSuccess && (
-              <Alert variant="info">
-                {dryRunDone
-                  ? 'Prueba en curso: Merlin entra a www3 y deja el archivo seleccionado sin enviarlo. El resultado aparece en el historial.'
-                  : 'Envío en curso: Merlin lo está cargando en www3. Esta pantalla se actualiza sola.'}
-              </Alert>
-            )}
-            {download.isError && <Alert variant="danger">{errMsg(download.error)}</Alert>}
-            {canWrite && (
-              <div className="flex items-end gap-3">
-                <div className="flex-1 space-y-1.5">
-                  <Label htmlFor="tracking">Número de seguimiento (si ya lo tenés)</Label>
-                  <Input id="tracking" value={tracking} onChange={(e) => setTracking(e.target.value)} />
-                </div>
-                <Button onClick={() => submission.mutate()} loading={submission.isPending}>Registrar recepción</Button>
-              </div>
-            )}
-            {submission.isError && <Alert variant="danger">{errMsg(submission.error)}</Alert>}
           </CardContent>
         </Card>
       )}
@@ -231,7 +296,7 @@ export default function FilingDetailPage() {
               <p className="text-sm text-slate-400">
                 Seguimiento {f.bcraTrackingNumber}.{' '}
                 {isMft
-                  ? 'Podés pedirle a Merlin que consulte el estado en el BCRA, o verlo vos en “Seguimiento de presentaciones” de www3 y registrarlo acá.'
+                  ? `${autoUpload ? 'Podés pedirle a Merlin que consulte el estado en el BCRA, o verlo' : 'Podés verlo'} vos en “Seguimiento de presentaciones” de www3 y registrarlo acá.`
                   : 'El resultado de este envío lo registrás a mano: lo ves en “Consulta de información presentada” de www3.'}
               </p>
             ) : isMft ? (
@@ -244,7 +309,7 @@ export default function FilingDetailPage() {
                 El resultado de este envío lo registrás a mano: lo ves en “Consulta de información presentada” de www3.
               </p>
             )}
-            {canWrite && isMft && (
+            {canWrite && isMft && autoUpload && (
               <div className="flex items-center gap-3">
                 <Button variant="secondary" onClick={() => requestSync.mutate()} loading={requestSync.isPending}>
                   Consultar resultado en el BCRA
@@ -271,7 +336,10 @@ export default function FilingDetailPage() {
                   <Textarea id="message" value={message} onChange={(e) => setMessage(e.target.value)} rows={3} />
                 </div>
                 {finish.isError && <Alert variant="danger">{errMsg(finish.error)}</Alert>}
-                <Button onClick={() => finish.mutate()} loading={finish.isPending}>Registrar resultado</Button>
+                {acceptNeedsRef && (
+                  <p className="text-xs text-amber-400">Para marcarla como aceptada cargá el CUP, o registrá antes el número de seguimiento.</p>
+                )}
+                <Button onClick={() => finish.mutate()} disabled={acceptNeedsRef} loading={finish.isPending}>Registrar resultado</Button>
               </>
             )}
           </CardContent>
@@ -291,7 +359,7 @@ export default function FilingDetailPage() {
       {canCancel && (
         <div>
           {cancel.isError && <Alert variant="danger" className="mb-3">{errMsg(cancel.error)}</Alert>}
-          <Button variant="outline" onClick={() => cancel.mutate()} loading={cancel.isPending}>Cancelar presentación</Button>
+          <Button variant="outline" onClick={() => cancel.mutate({})} loading={cancel.isPending}>Cancelar presentación</Button>
         </div>
       )}
 

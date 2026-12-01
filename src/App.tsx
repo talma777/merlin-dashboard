@@ -10,6 +10,7 @@ import SignupPage from '@/pages/filings/SignupPage';
 import FilingsHomePage from '@/pages/filings/FilingsHomePage';
 import FilingDetailPage from '@/pages/filings/FilingDetailPage';
 import OrgSettingsPage from '@/pages/filings/OrgSettingsPage';
+import AdminOrgsPage from '@/pages/filings/AdminOrgsPage';
 import { homeFor } from '@/lib/filings';
 
 const qc = new QueryClient({
@@ -69,6 +70,7 @@ export default function App() {
             <Route path="informativos" element={<FilingsHomePage />} />
             <Route path="informativos/configuracion" element={<OrgSettingsPage />} />
             <Route path="informativos/presentaciones/:id" element={<FilingDetailPage />} />
+            <Route path="filings/admin" element={<AdminOrgsPage />} />
           </Route>
 
           {/* Fallback */}

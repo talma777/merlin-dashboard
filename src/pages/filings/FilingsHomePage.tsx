@@ -41,6 +41,7 @@ export default function FilingsHomePage() {
   if (!orgId) return <div className="p-8"><Alert variant="warning">Tu usuario no está asociado a una organización.</Alert></div>;
   if (obligations.isLoading || org.isLoading) return <div className="p-10 flex justify-center"><Spinner size="md" /></div>;
 
+  const unverified = !!org.data && !org.data.verifiedAt;
   const needsCertificate = !org.data?.certificateDate;
   const empty = byPeriod.length === 0;
 
@@ -58,6 +59,11 @@ export default function FilingsHomePage() {
         )}
       </div>
 
+      {unverified && (
+        <Alert variant="warning">
+          Tu organización está pendiente de verificación por Merlin; hasta entonces no podés aprobar ni enviar.
+        </Alert>
+      )}
       {needsCertificate && (
         <Alert variant="warning">
           <div className="flex items-start gap-2">
@@ -93,6 +99,8 @@ export default function FilingsHomePage() {
 
       {byPeriod.map(([periodo, items]) => {
         const pending = items.filter((o) => o.status === 'PENDING');
+        const rejected = items.filter((o) => o.status === 'REJECTED');
+        const preparable = pending.length + rejected.length;
         const filingIds = [...new Set(items.map((o) => o.filingId).filter(Boolean))] as string[];
         return (
           <Card key={periodo}>
@@ -104,9 +112,9 @@ export default function FilingsHomePage() {
                     {filingIds.length > 1 ? `Ver presentación ${i + 1}` : 'Ver presentación'}
                   </Link>
                 ))}
-                {canWrite && pending.length > 0 && (
+                {canWrite && preparable > 0 && (
                   <Button size="sm" onClick={() => prepare.mutate(periodo)} loading={prepare.isPending && prepare.variables === periodo}>
-                    <FileCheck2 className="w-3.5 h-3.5" /> Preparar sin movimiento ({pending.length})
+                    <FileCheck2 className="w-3.5 h-3.5" /> {pending.length > 0 ? `Preparar sin movimiento (${preparable})` : `Preparar de nuevo (${preparable})`}
                   </Button>
                 )}
               </div>

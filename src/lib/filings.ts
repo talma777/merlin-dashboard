@@ -1,4 +1,6 @@
+import { useQuery } from '@tanstack/react-query';
 import { useAuthStore } from '@/stores/auth.store';
+import { filingsApi } from './api';
 
 export type ObligationStatus = 'PENDING' | 'IN_FILING' | 'ACCEPTED' | 'REJECTED' | 'MANUAL_REQUIRED';
 export type FilingStatus =
@@ -40,6 +42,10 @@ export interface FilingSummary {
   createdAt: string;
   updatedAt: string;
   active: boolean;
+  /** Hay un envío automático encolado o en curso: se bloquean los pasos manuales. */
+  uploadPending: boolean;
+  /** Falló el envío pero el clic de envío se hizo: el BCRA pudo haberlo recibido. */
+  ambiguous: boolean;
 }
 
 export interface FilingDetail extends FilingSummary {
@@ -66,6 +72,9 @@ export interface Organization {
   certificateDate: string | null;
   operationsStartDate: string | null;
   noTariffReason: string | null;
+  /** null = pendiente de verificación por el staff de Merlin. */
+  verifiedAt: string | null;
+  createdAt?: string;
 }
 
 export type CredentialsStatus =
@@ -136,6 +145,15 @@ export function useOrg() {
     isOrgAdmin: user?.orgRole === 'ORG_ADMIN',
     canWrite: user?.orgRole === 'ORG_ADMIN' || user?.orgRole === 'ORG_OPERATOR',
   };
+}
+
+/** Qué envíos automáticos están habilitados en este entorno (si no, solo modo asistido). */
+export function useCapabilities() {
+  return useQuery<{ autoUpload: boolean }>({
+    queryKey: ['filings-capabilities'],
+    queryFn: () => filingsApi.capabilities(),
+    staleTime: 5 * 60_000,
+  });
 }
 
 /** Ruta de inicio según el tipo de usuario. */
