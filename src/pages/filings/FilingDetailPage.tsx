@@ -41,7 +41,7 @@ export default function FilingDetailPage() {
     qc.invalidateQueries({ queryKey: ['filings', orgId] });
   };
   const approve = useMutation({ mutationFn: () => filingsApi.approve(orgId!, id!, { packageSha256: q.data!.payloadSha256, declarationAccepted: accepted }), onSuccess: refresh });
-  const submission = useMutation({ mutationFn: () => filingsApi.submission(orgId!, id!, { trackingNumber: tracking }), onSuccess: refresh });
+  const submission = useMutation({ mutationFn: () => filingsApi.submission(orgId!, id!, tracking.trim() ? { trackingNumber: tracking.trim() } : {}), onSuccess: refresh });
   const finish = useMutation({
     mutationFn: () => filingsApi.result(orgId!, id!, { result, cup: cup || undefined, lote: lote || undefined, message: message || undefined }),
     onSuccess: refresh,
@@ -211,10 +211,10 @@ export default function FilingDetailPage() {
             {canWrite && (
               <div className="flex items-end gap-3">
                 <div className="flex-1 space-y-1.5">
-                  <Label htmlFor="tracking">Número de seguimiento</Label>
+                  <Label htmlFor="tracking">Número de seguimiento (si ya lo tenés)</Label>
                   <Input id="tracking" value={tracking} onChange={(e) => setTracking(e.target.value)} />
                 </div>
-                <Button onClick={() => submission.mutate()} disabled={!tracking.trim()} loading={submission.isPending}>Registrar recepción</Button>
+                <Button onClick={() => submission.mutate()} loading={submission.isPending}>Registrar recepción</Button>
               </div>
             )}
             {submission.isError && <Alert variant="danger">{errMsg(submission.error)}</Alert>}

@@ -142,7 +142,7 @@ export const filingsApi = {
   approve: (orgId: string, id: string, dto: { packageSha256: string; declarationAccepted: boolean }) =>
     api.post(`${f(orgId)}/filings/${id}/approve`, dto).then(r => r.data),
   download: (orgId: string, id: string) => api.get(`${f(orgId)}/filings/${id}/download`).then(r => r.data),
-  submission: (orgId: string, id: string, dto: { trackingNumber: string }) =>
+  submission: (orgId: string, id: string, dto: { trackingNumber?: string }) =>
     api.post(`${f(orgId)}/filings/${id}/submission`, dto).then(r => r.data),
   result: (orgId: string, id: string, dto: { result: 'ACCEPTED' | 'REJECTED'; cup?: string; lote?: string; message?: string }) =>
     api.post(`${f(orgId)}/filings/${id}/result`, dto).then(r => r.data),
