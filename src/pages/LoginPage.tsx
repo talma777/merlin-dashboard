@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/stores/auth.store';
 import { authApi } from '@/lib/api';
 import { Button, Input, Label } from '@/components/ui';
+import { homeFor } from '@/lib/filings';
 import { Sparkles, Eye, EyeOff, ShieldCheck, Zap, Lock, RefreshCcw } from 'lucide-react';
 
 export default function LoginPage() {
@@ -21,7 +22,7 @@ export default function LoginPage() {
     try {
       const { accessToken, refreshToken, user } = await authApi.login(email, password);
       setAuth(user, accessToken, refreshToken);
-      navigate('/dashboard');
+      navigate(homeFor(user.role));
     } catch (err: any) {
       console.error("Login Error Details:", err);
       // Muestra el mensaje explícito si es problema de red o CORS
@@ -170,6 +171,11 @@ export default function LoginPage() {
                 <div className="absolute inset-0 bg-white/20 translate-y-[100%] group-hover:translate-y-0 transition-transform duration-300" />
               </Button>
             </form>
+
+            <p className="mt-6 text-center text-sm text-slate-400">
+              ¿Sos un proveedor de servicios de pago?{' '}
+              <Link to="/signup" className="text-blue-400 hover:text-blue-300 transition-colors">Registrá tu PSP</Link>
+            </p>
 
             <div className="mt-8 pt-6 border-t border-white/[0.05]">
               <div className="flex flex-col items-center justify-center gap-2 text-xs text-slate-500">

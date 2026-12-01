@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { useAuthStore } from '@/stores/auth.store';
+import type { PrepareResponse } from './filings';
 
 export const api = axios.create({
   baseURL: (import.meta as any).env.VITE_API_URL || 'https://api.merlin.com.ar/api/v1',
@@ -115,4 +116,44 @@ export const capacityApi = {
 export const auditApi = {
   getForCase: (caseId: string)     => api.get(`/audit/case/${caseId}`).then(r => r.data),
   getAll: (params?: any)           => api.get('/audit', { params }).then(r => r.data),
+};
+
+
+// ── Regímenes informativos (PSP) ──────────────────────────────────────────
+
+const f = (orgId: string) => `/filings/orgs/${orgId}`;
+
+export const filingsApi = {
+  signup: (dto: { email: string; password: string; fullName: string; razonSocial: string; cuit: string }) =>
+    api.post('/filings/signup', dto).then(r => r.data),
+  capabilities: () => api.get('/filings/capabilities').then(r => r.data as { autoUpload: boolean }),
+  regimes: () => api.get('/filings/regimes').then(r => r.data),
+  org: (orgId: string) => api.get(f(orgId)).then(r => r.data),
+  updateOrg: (orgId: string, dto: Record<string, unknown>) => api.patch(f(orgId), dto).then(r => r.data),
+  credentials: (orgId: string) => api.get(`${f(orgId)}/credentials`).then(r => r.data),
+  setCredentials: (orgId: string, dto: { username: string; password: string }) =>
+    api.put(`${f(orgId)}/credentials`, dto).then(r => r.data),
+  deleteCredentials: (orgId: string) => api.delete(`${f(orgId)}/credentials`).then(r => r.data),
+  obligations: (orgId: string) => api.get(`${f(orgId)}/obligations`).then(r => r.data),
+  syncObligations: (orgId: string) => api.post(`${f(orgId)}/obligations/sync`).then(r => r.data),
+  prepare: (orgId: string, dto: { periodo: string; regimeKeys?: string[] }) =>
+    api.post(`${f(orgId)}/filings/no-movement`, dto).then(r => r.data as PrepareResponse),
+  list: (orgId: string) => api.get(`${f(orgId)}/filings`).then(r => r.data),
+  get: (orgId: string, id: string) => api.get(`${f(orgId)}/filings/${id}`).then(r => r.data),
+  approve: (orgId: string, id: string, dto: { packageSha256: string; declarationAccepted: boolean }) =>
+    api.post(`${f(orgId)}/filings/${id}/approve`, dto).then(r => r.data),
+  download: (orgId: string, id: string) => api.get(`${f(orgId)}/filings/${id}/download`).then(r => r.data),
+  submission: (orgId: string, id: string, dto: { trackingNumber?: string }) =>
+    api.post(`${f(orgId)}/filings/${id}/submission`, dto).then(r => r.data),
+  result: (orgId: string, id: string, dto: { result: 'ACCEPTED' | 'REJECTED'; cup?: string; lote?: string; message?: string }) =>
+    api.post(`${f(orgId)}/filings/${id}/result`, dto).then(r => r.data),
+  cancel: (orgId: string, id: string, dto: { confirmNotSubmitted?: boolean } = {}) =>
+    api.post(`${f(orgId)}/filings/${id}/cancel`, dto).then(r => r.data),
+  /** Envío automático a www3 (asíncrono: responde 202 y lo hace el worker). */
+  upload: (orgId: string, id: string, dto: { dryRun?: boolean; confirmNotSubmitted?: boolean }) =>
+    api.post(`${f(orgId)}/filings/${id}/upload`, dto).then(r => r.data),
+  syncStatus: (orgId: string, id: string) => api.post(`${f(orgId)}/filings/${id}/sync-status`).then(r => r.data),
+  /** Solo staff de Merlin. */
+  adminOrgs: () => api.get('/filings/admin/orgs').then(r => r.data),
+  adminVerifyOrg: (orgId: string) => api.post(`/filings/admin/orgs/${orgId}/verify`).then(r => r.data),
 };

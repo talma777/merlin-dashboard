@@ -1,6 +1,7 @@
 // ── Enums (espejo del backend) ─────────────────────────────────────────────
 
-export type UserRole = 'ADMIN' | 'COMPLIANCE_OFFICER' | 'ANALYST' | 'VIEWER';
+export type UserRole = 'ADMIN' | 'COMPLIANCE_OFFICER' | 'ANALYST' | 'VIEWER' | 'PSP_USER';
+export type OrgRole = 'ORG_ADMIN' | 'ORG_OPERATOR' | 'ORG_READER';
 export type SubjectType = 'NATURAL_PERSON' | 'LEGAL_ENTITY';
 export type CaseStatus = 'DRAFT' | 'DOCS_INCOMPLETE' | 'IN_REVIEW' | 'IN_REMEDIATION' | 'APPROVED' | 'REJECTED' | 'CLOSED';
 export type RiskCategory = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
@@ -19,6 +20,9 @@ export interface User {
   email: string;
   fullName: string;
   role: UserRole;
+  /** Solo usuarios PSP (módulo de regímenes informativos). */
+  organizationId?: string | null;
+  orgRole?: OrgRole | null;
   isActive: boolean;
   createdAt: string;
 }
