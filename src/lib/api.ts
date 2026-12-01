@@ -116,3 +116,34 @@ export const auditApi = {
   getForCase: (caseId: string)     => api.get(`/audit/case/${caseId}`).then(r => r.data),
   getAll: (params?: any)           => api.get('/audit', { params }).then(r => r.data),
 };
+
+
+// ── Regímenes informativos (PSP) ──────────────────────────────────────────
+
+const f = (orgId: string) => `/filings/orgs/${orgId}`;
+
+export const filingsApi = {
+  signup: (dto: { email: string; password: string; fullName: string; razonSocial: string; cuit: string }) =>
+    api.post('/filings/signup', dto).then(r => r.data),
+  regimes: () => api.get('/filings/regimes').then(r => r.data),
+  org: (orgId: string) => api.get(f(orgId)).then(r => r.data),
+  updateOrg: (orgId: string, dto: Record<string, unknown>) => api.patch(f(orgId), dto).then(r => r.data),
+  credentials: (orgId: string) => api.get(`${f(orgId)}/credentials`).then(r => r.data),
+  setCredentials: (orgId: string, dto: { username: string; password: string }) =>
+    api.put(`${f(orgId)}/credentials`, dto).then(r => r.data),
+  deleteCredentials: (orgId: string) => api.delete(`${f(orgId)}/credentials`).then(r => r.data),
+  obligations: (orgId: string) => api.get(`${f(orgId)}/obligations`).then(r => r.data),
+  syncObligations: (orgId: string) => api.post(`${f(orgId)}/obligations/sync`).then(r => r.data),
+  prepare: (orgId: string, dto: { periodo: string; regimeKeys?: string[] }) =>
+    api.post(`${f(orgId)}/filings/no-movement`, dto).then(r => r.data),
+  list: (orgId: string) => api.get(`${f(orgId)}/filings`).then(r => r.data),
+  get: (orgId: string, id: string) => api.get(`${f(orgId)}/filings/${id}`).then(r => r.data),
+  approve: (orgId: string, id: string, dto: { packageSha256: string; declarationAccepted: boolean }) =>
+    api.post(`${f(orgId)}/filings/${id}/approve`, dto).then(r => r.data),
+  download: (orgId: string, id: string) => api.get(`${f(orgId)}/filings/${id}/download`).then(r => r.data),
+  submission: (orgId: string, id: string, dto: { trackingNumber: string }) =>
+    api.post(`${f(orgId)}/filings/${id}/submission`, dto).then(r => r.data),
+  result: (orgId: string, id: string, dto: { result: 'ACCEPTED' | 'REJECTED'; cup?: string; lote?: string; message?: string }) =>
+    api.post(`${f(orgId)}/filings/${id}/result`, dto).then(r => r.data),
+  cancel: (orgId: string, id: string) => api.post(`${f(orgId)}/filings/${id}/cancel`).then(r => r.data),
+};

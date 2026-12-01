@@ -1,0 +1,213 @@
+import { useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, Download } from 'lucide-react';
+import { filingsApi } from '@/lib/api';
+import { FILING_STATUS, FilingDetail, errMsg, fmtPeriodo, useOrg } from '@/lib/filings';
+import { formatDate, formatFileSize } from '@/lib/utils';
+import { Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, Label, Select, Spinner, Textarea } from '@/components/ui';
+
+export default function FilingDetailPage() {
+  const { id } = useParams();
+  const { orgId, isOrgAdmin, canWrite } = useOrg();
+  const qc = useQueryClient();
+  const key = ['filing', orgId, id];
+  const q = useQuery<FilingDetail>({ queryKey: key, queryFn: () => filingsApi.get(orgId!, id!), enabled: !!orgId && !!id });
+
+  const [accepted, setAccepted] = useState(false);
+  const [tracking, setTracking] = useState('');
+  const [result, setResult] = useState<'ACCEPTED' | 'REJECTED'>('ACCEPTED');
+  const [cup, setCup] = useState('');
+  const [lote, setLote] = useState('');
+  const [message, setMessage] = useState('');
+
+  const refresh = (data: FilingDetail) => {
+    qc.setQueryData(key, data);
+    qc.invalidateQueries({ queryKey: ['obligations', orgId] });
+    qc.invalidateQueries({ queryKey: ['filings', orgId] });
+  };
+  const approve = useMutation({ mutationFn: () => filingsApi.approve(orgId!, id!, { packageSha256: q.data!.zipSha256, declarationAccepted: accepted }), onSuccess: refresh });
+  const submission = useMutation({ mutationFn: () => filingsApi.submission(orgId!, id!, { trackingNumber: tracking }), onSuccess: refresh });
+  const finish = useMutation({
+    mutationFn: () => filingsApi.result(orgId!, id!, { result, cup: cup || undefined, lote: lote || undefined, message: message || undefined }),
+    onSuccess: refresh,
+  });
+  const cancel = useMutation({ mutationFn: () => filingsApi.cancel(orgId!, id!), onSuccess: refresh });
+  const download = useMutation({
+    mutationFn: () => filingsApi.download(orgId!, id!),
+    onSuccess: (d) => window.open(d.url, '_blank', 'noopener'),
+  });
+
+  if (q.isLoading) return <div className="p-10 flex justify-center"><Spinner size="md" /></div>;
+  if (q.isError || !q.data) return <div className="p-8"><Alert variant="danger">{errMsg(q.error)}</Alert></div>;
+  const f = q.data;
+  const st = FILING_STATUS[f.status];
+  const canCancel = canWrite && ['PENDING_APPROVAL', 'QUEUED', 'FAILED', 'READY'].includes(f.status);
+
+  return (
+    <div className="p-8 max-w-4xl mx-auto space-y-6">
+      <Link to="/informativos" className="inline-flex items-center gap-1.5 text-sm text-slate-400 hover:text-slate-200">
+        <ArrowLeft className="w-4 h-4" /> Volver
+      </Link>
+
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-white tracking-tight">Presentación de {fmtPeriodo(f.periodo)}</h1>
+          <p className="text-sm text-slate-400 mt-1">{f.labels.join(' · ')}</p>
+        </div>
+        <Badge variant={st.variant}>{st.label}</Badge>
+      </div>
+
+      {f.skipped && f.skipped.length > 0 && (
+        <Alert variant="warning">
+          {f.skipped.map((s) => <p key={s.regimeKey}>{s.reason}</p>)}
+        </Alert>
+      )}
+      {f.failureReason && <Alert variant="danger">{f.failureReason}</Alert>}
+
+      {/* ── Aprobación ── */}
+      {f.status === 'PENDING_APPROVAL' && (
+        <Card>
+          <CardHeader><CardTitle>Declaración</CardTitle></CardHeader>
+          <CardContent className="space-y-4">
+            <pre className="whitespace-pre-wrap text-sm text-slate-300 bg-slate-900/60 border border-slate-800 rounded-lg p-4 font-sans">
+              {f.declarationText}
+            </pre>
+            {isOrgAdmin ? (
+              <>
+                <label className="flex items-start gap-2 text-sm text-slate-300">
+                  <input type="checkbox" className="mt-1" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
+                  <span>Leí y acepto esta declaración jurada. Autorizo la presentación “sin movimiento”.</span>
+                </label>
+                {approve.isError && <Alert variant="danger">{errMsg(approve.error)}</Alert>}
+                <Button onClick={() => approve.mutate()} disabled={!accepted} loading={approve.isPending}>Aprobar y declarar</Button>
+              </>
+            ) : (
+              <Alert variant="info">Solo el administrador de la organización puede aprobar la declaración.</Alert>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* ── Envío al BCRA (modo asistido) ── */}
+      {(f.status === 'QUEUED' || f.status === 'FAILED') && (
+        <Card>
+          <CardHeader><CardTitle>Enviar al BCRA</CardTitle></CardHeader>
+          <CardContent className="space-y-4">
+            <ol className="list-decimal list-inside text-sm text-slate-300 space-y-1">
+              <li>Descargá el ZIP.</li>
+              <li>Ingresá a www3.bcra.gob.ar con el usuario de tu entidad y abrí “Servicio de Transferencia de archivos MFT”.</li>
+              <li>Elegí “Cargar”, seleccioná el ZIP y confirmá.</li>
+              <li>Copiá el Número de Seguimiento que te llega por mail y registralo acá.</li>
+            </ol>
+            {canWrite && (
+              <Button variant="secondary" onClick={() => download.mutate()} loading={download.isPending}>
+                <Download className="w-4 h-4" /> Descargar ZIP
+              </Button>
+            )}
+            {download.isError && <Alert variant="danger">{errMsg(download.error)}</Alert>}
+            {canWrite && (
+              <div className="flex items-end gap-3">
+                <div className="flex-1 space-y-1.5">
+                  <Label htmlFor="tracking">Número de seguimiento</Label>
+                  <Input id="tracking" value={tracking} onChange={(e) => setTracking(e.target.value)} />
+                </div>
+                <Button onClick={() => submission.mutate()} disabled={!tracking.trim()} loading={submission.isPending}>Registrar recepción</Button>
+              </div>
+            )}
+            {submission.isError && <Alert variant="danger">{errMsg(submission.error)}</Alert>}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* ── Resultado ── */}
+      {f.status === 'RECEIVED' && (
+        <Card>
+          <CardHeader><CardTitle>Resultado del BCRA</CardTitle></CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-sm text-slate-400">
+              Seguimiento {f.bcraTrackingNumber}. Consultá el estado en “Consulta de Seguimiento de Presentaciones” de www3 y registralo.
+            </p>
+            {canWrite && (
+              <>
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="result">Resultado</Label>
+                    <Select id="result" value={result} onChange={(e) => setResult(e.target.value as 'ACCEPTED' | 'REJECTED')}>
+                      <option value="ACCEPTED">Aceptada</option>
+                      <option value="REJECTED">Rechazada</option>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5"><Label htmlFor="cup">CUP</Label><Input id="cup" value={cup} onChange={(e) => setCup(e.target.value)} /></div>
+                  <div className="space-y-1.5"><Label htmlFor="lote">N.º de lote</Label><Input id="lote" value={lote} onChange={(e) => setLote(e.target.value)} /></div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="message">Detalle (errores informados por el BCRA)</Label>
+                  <Textarea id="message" value={message} onChange={(e) => setMessage(e.target.value)} rows={3} />
+                </div>
+                {finish.isError && <Alert variant="danger">{errMsg(finish.error)}</Alert>}
+                <Button onClick={() => finish.mutate()} loading={finish.isPending}>Registrar resultado</Button>
+              </>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {(f.bcraTrackingNumber || f.bcraCup || f.bcraLote) && f.status !== 'RECEIVED' && (
+        <Card>
+          <CardContent className="grid grid-cols-3 gap-4 text-sm py-4">
+            <div><p className="text-slate-500 text-xs">Seguimiento</p><p className="text-slate-200">{f.bcraTrackingNumber ?? '—'}</p></div>
+            <div><p className="text-slate-500 text-xs">CUP</p><p className="text-slate-200">{f.bcraCup ?? '—'}</p></div>
+            <div><p className="text-slate-500 text-xs">Lote</p><p className="text-slate-200">{f.bcraLote ?? '—'}</p></div>
+          </CardContent>
+        </Card>
+      )}
+
+      {canCancel && (
+        <div>
+          {cancel.isError && <Alert variant="danger" className="mb-3">{errMsg(cancel.error)}</Alert>}
+          <Button variant="outline" onClick={() => cancel.mutate()} loading={cancel.isPending}>Cancelar presentación</Button>
+        </div>
+      )}
+
+      {f.declaration && (
+        <Card>
+          <CardHeader><CardTitle>Declaración aceptada</CardTitle></CardHeader>
+          <CardContent>
+            <p className="text-xs text-slate-500 mb-2">{f.declaration.userEmail} · {formatDate(f.declaration.acceptedAt, 'long')}</p>
+            <pre className="whitespace-pre-wrap text-xs text-slate-400 font-sans">{f.declaration.text}</pre>
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        <CardHeader><CardTitle>Archivos</CardTitle></CardHeader>
+        <CardContent>
+          <ul className="divide-y divide-slate-800/60 text-sm">
+            {f.artifacts.map((a) => (
+              <li key={a.id} className="py-2 flex items-center gap-3">
+                <span className="flex-1 text-slate-300">{a.name}</span>
+                <span className="text-slate-500 text-xs">{formatFileSize(a.sizeBytes)}</span>
+                <span className="text-slate-600 text-xs font-mono">{a.sha256.slice(0, 12)}…</span>
+              </li>
+            ))}
+          </ul>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle>Historial</CardTitle></CardHeader>
+        <CardContent>
+          <ol className="space-y-2 text-sm">
+            {f.events.map((e) => (
+              <li key={e.id} className="flex gap-3">
+                <span className="text-slate-500 text-xs w-36 shrink-0">{formatDate(e.createdAt, 'long')}</span>
+                <span className="text-slate-300">{e.message ?? e.type}</span>
+              </li>
+            ))}
+          </ol>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

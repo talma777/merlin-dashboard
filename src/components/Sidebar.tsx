@@ -3,7 +3,7 @@ import { cn, getInitials } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth.store';
 import {
   LayoutDashboard, FolderOpen, ShieldCheck, Settings,
-  LogOut, Activity, Users, Sparkles, Navigation2
+  LogOut, Activity, Users, Sparkles, Navigation2, FileCheck2
 } from 'lucide-react';
 
 const NAV_GROUPS = [
@@ -29,9 +29,20 @@ const NAV_GROUPS = [
   },
 ];
 
+const PSP_NAV_GROUPS = [
+  {
+    label: 'Regímenes informativos',
+    items: [
+      { to: '/informativos/configuracion', label: 'Configuración', icon: Settings },
+      { to: '/informativos', label: 'Obligaciones BCRA', icon: FileCheck2 },
+    ],
+  },
+];
+
 export default function Sidebar() {
   const location = useLocation();
   const { user, logout } = useAuthStore();
+  const navGroups = user?.role === 'PSP_USER' ? PSP_NAV_GROUPS : NAV_GROUPS;
 
   return (
     <aside
@@ -60,7 +71,7 @@ export default function Sidebar() {
 
       {/* ── NAVIGATION BLOCKS ── */}
       <nav className="flex-1 overflow-y-auto px-4 py-6 scrollbar-thin">
-        {NAV_GROUPS.map((group) => (
+        {navGroups.map((group) => (
           <div key={group.label} className="mb-8">
             <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-widest px-3 mb-3 flex items-center gap-2">
               <span className="w-2 h-px bg-slate-700" />
