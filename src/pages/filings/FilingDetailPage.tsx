@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Download } from 'lucide-react';
@@ -12,7 +12,17 @@ export default function FilingDetailPage() {
   const { orgId, isOrgAdmin, canWrite } = useOrg();
   const qc = useQueryClient();
   const key = ['filing', orgId, id];
-  const q = useQuery<FilingDetail>({ queryKey: key, queryFn: () => filingsApi.get(orgId!, id!), enabled: !!orgId && !!id });
+  // Tras pedir un envío o una consulta, el worker trabaja de fondo: se refresca cada 3 s por hasta 2 minutos.
+  const pollUntil = useRef(0);
+  const q = useQuery<FilingDetail>({
+    queryKey: key,
+    queryFn: () => filingsApi.get(orgId!, id!),
+    enabled: !!orgId && !!id,
+    refetchInterval: (query) =>
+      Date.now() < pollUntil.current || query.state.data?.status === 'UPLOADING' ? 3000 : false,
+  });
+  const [confirmedNotSent, setConfirmedNotSent] = useState(false);
+  const [dryRunDone, setDryRunDone] = useState(false);
 
   const [accepted, setAccepted] = useState(false);
   const [tracking, setTracking] = useState('');
@@ -32,6 +42,21 @@ export default function FilingDetailPage() {
     mutationFn: () => filingsApi.result(orgId!, id!, { result, cup: cup || undefined, lote: lote || undefined, message: message || undefined }),
     onSuccess: refresh,
   });
+  const requestUpload = useMutation({
+    mutationFn: (dto: { dryRun?: boolean; confirmNotSubmitted?: boolean }) => filingsApi.upload(orgId!, id!, dto),
+    onSuccess: (_d, dto) => {
+      pollUntil.current = Date.now() + 120_000;
+      setDryRunDone(!!dto.dryRun);
+      qc.invalidateQueries({ queryKey: key });
+    },
+  });
+  const requestSync = useMutation({
+    mutationFn: () => filingsApi.syncStatus(orgId!, id!),
+    onSuccess: () => {
+      pollUntil.current = Date.now() + 120_000;
+      qc.invalidateQueries({ queryKey: key });
+    },
+  });
   const cancel = useMutation({ mutationFn: () => filingsApi.cancel(orgId!, id!), onSuccess: refresh });
   const download = useMutation({
     mutationFn: () => filingsApi.download(orgId!, id!),
@@ -42,6 +67,7 @@ export default function FilingDetailPage() {
   if (q.isError || !q.data) return <div className="p-8"><Alert variant="danger">{errMsg(q.error)}</Alert></div>;
   const f = q.data;
   const st = FILING_STATUS[f.status];
+  const ambiguous = f.status === 'FAILED' && !!f.failureReason?.startsWith('AMBIGUO:');
   const canCancel = canWrite && ['PENDING_APPROVAL', 'QUEUED', 'FAILED', 'READY'].includes(f.status);
 
   return (
@@ -101,9 +127,39 @@ export default function FilingDetailPage() {
               <li>Copiá el Número de Seguimiento que te llega por mail y registralo acá.</li>
             </ol>
             {canWrite && (
-              <Button variant="secondary" onClick={() => download.mutate()} loading={download.isPending}>
-                <Download className="w-4 h-4" /> Descargar ZIP
-              </Button>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button variant="secondary" onClick={() => download.mutate()} loading={download.isPending}>
+                  <Download className="w-4 h-4" /> Descargar ZIP
+                </Button>
+                <Button onClick={() => requestUpload.mutate({ confirmNotSubmitted: ambiguous && confirmedNotSent })}
+                  disabled={ambiguous && !confirmedNotSent} loading={requestUpload.isPending}>
+                  {ambiguous ? 'Reintentar envío con Merlin' : 'Enviar con Merlin'}
+                </Button>
+                <Button variant="outline" onClick={() => requestUpload.mutate({ dryRun: true })} disabled={ambiguous}>
+                  Probar sin enviar
+                </Button>
+              </div>
+            )}
+            {ambiguous && canWrite && (
+              <Alert variant="warning">
+                <p className="mb-2">
+                  El intento anterior quedó en estado <strong>ambiguo</strong>: el BCRA pudo haber recibido el ZIP. Antes de
+                  reintentar, verificá en “Consulta de Seguimiento de Presentaciones” de www3 que <strong>no</strong> figure.
+                  Si sí figura, registrá abajo su número de seguimiento en lugar de reintentar.
+                </p>
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" className="mt-1" checked={confirmedNotSent} onChange={(e) => setConfirmedNotSent(e.target.checked)} />
+                  <span>Verifiqué en www3 que esta presentación NO fue recibida.</span>
+                </label>
+              </Alert>
+            )}
+            {requestUpload.isError && <Alert variant="danger">{errMsg(requestUpload.error)}</Alert>}
+            {requestUpload.isSuccess && (
+              <Alert variant="info">
+                {dryRunDone
+                  ? 'Prueba en curso: Merlin entra a www3 y deja el ZIP seleccionado sin enviarlo. El resultado aparece en el historial.'
+                  : 'Envío en curso: Merlin lo está cargando en www3. Esta pantalla se actualiza sola.'}
+              </Alert>
             )}
             {download.isError && <Alert variant="danger">{errMsg(download.error)}</Alert>}
             {canWrite && (
@@ -126,8 +182,18 @@ export default function FilingDetailPage() {
           <CardHeader><CardTitle>Resultado del BCRA</CardTitle></CardHeader>
           <CardContent className="space-y-4">
             <p className="text-sm text-slate-400">
-              Seguimiento {f.bcraTrackingNumber}. Consultá el estado en “Consulta de Seguimiento de Presentaciones” de www3 y registralo.
+              Seguimiento {f.bcraTrackingNumber}. Podés pedirle a Merlin que consulte el estado en www3, o consultarlo vos en
+              “Consulta de Seguimiento de Presentaciones” y registrarlo acá.
             </p>
+            {canWrite && (
+              <div className="flex items-center gap-3">
+                <Button variant="secondary" onClick={() => requestSync.mutate()} loading={requestSync.isPending}>
+                  Consultar resultado en el BCRA
+                </Button>
+                {requestSync.isSuccess && <span className="text-xs text-slate-400">Consultando… se actualiza sola.</span>}
+              </div>
+            )}
+            {requestSync.isError && <Alert variant="danger">{errMsg(requestSync.error)}</Alert>}
             {canWrite && (
               <>
                 <div className="grid grid-cols-3 gap-3">

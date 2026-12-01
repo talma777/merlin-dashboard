@@ -146,4 +146,8 @@ export const filingsApi = {
   result: (orgId: string, id: string, dto: { result: 'ACCEPTED' | 'REJECTED'; cup?: string; lote?: string; message?: string }) =>
     api.post(`${f(orgId)}/filings/${id}/result`, dto).then(r => r.data),
   cancel: (orgId: string, id: string) => api.post(`${f(orgId)}/filings/${id}/cancel`).then(r => r.data),
+  /** Envío automático a www3 (asíncrono: responde 202 y lo hace el worker). */
+  upload: (orgId: string, id: string, dto: { dryRun?: boolean; confirmNotSubmitted?: boolean }) =>
+    api.post(`${f(orgId)}/filings/${id}/upload`, dto).then(r => r.data),
+  syncStatus: (orgId: string, id: string) => api.post(`${f(orgId)}/filings/${id}/sync-status`).then(r => r.data),
 };
