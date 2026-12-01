@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, CalendarClock, RefreshCw, FileCheck2 } from 'lucide-react';
 import { filingsApi } from '@/lib/api';
 import {
-  FILING_STATUS, OBLIGATION_STATUS, Obligation, FilingSummary, errMsg, fmtIso, fmtPeriodo, useOrg,
+  CHANNEL_LABEL, FILING_STATUS, OBLIGATION_STATUS, Obligation, FilingSummary, errMsg, fmtIso, fmtPeriodo, useOrg,
 } from '@/lib/filings';
 import { Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, EmptyState, Spinner } from '@/components/ui';
 
@@ -26,7 +26,7 @@ export default function FilingsHomePage() {
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['obligations', orgId] });
       qc.invalidateQueries({ queryKey: ['filings', orgId] });
-      navigate(`/informativos/presentaciones/${res.filing.id}`);
+      navigate(`/informativos/presentaciones/${res.filings[0].filing.id}`);
     },
   });
 
@@ -99,9 +99,9 @@ export default function FilingsHomePage() {
             <CardHeader className="flex flex-row items-center justify-between">
               <CardTitle>{fmtPeriodo(periodo)}</CardTitle>
               <div className="flex items-center gap-2">
-                {filingIds.map((id) => (
+                {filingIds.map((id, i) => (
                   <Link key={id} to={`/informativos/presentaciones/${id}`} className="text-xs text-blue-400 hover:text-blue-300">
-                    Ver presentación
+                    {filingIds.length > 1 ? `Ver presentación ${i + 1}` : 'Ver presentación'}
                   </Link>
                 ))}
                 {canWrite && pending.length > 0 && (
@@ -146,6 +146,7 @@ export default function FilingsHomePage() {
                   <Link to={`/informativos/presentaciones/${f.id}`} className="py-2.5 flex items-center gap-3 text-sm hover:bg-slate-800/30 -mx-2 px-2 rounded-md">
                     <span className="w-32 text-slate-300">{fmtPeriodo(f.periodo)}</span>
                     <span className="flex-1 min-w-0 truncate text-slate-400">{f.labels.join(' · ')}</span>
+                    <Badge variant="outline">{CHANNEL_LABEL[f.channel]}</Badge>
                     <Badge variant={FILING_STATUS[f.status].variant}>{FILING_STATUS[f.status].label}</Badge>
                   </Link>
                 </li>

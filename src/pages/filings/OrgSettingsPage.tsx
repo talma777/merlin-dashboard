@@ -11,6 +11,7 @@ function EntityDataCard({ org, orgId, isOrgAdmin }: { org: Organization; orgId: 
   const [form, setForm] = useState({
     certificateDate: org.certificateDate ?? '',
     operationsStartDate: org.operationsStartDate ?? '',
+    pspNumber: org.pspNumber?.toString() ?? '',
     codigoSujeto: org.codigoSujeto?.toString() ?? '',
     noTariffReason: org.noTariffReason ?? '',
   });
@@ -19,6 +20,7 @@ function EntityDataCard({ org, orgId, isOrgAdmin }: { org: Organization; orgId: 
       const dto: Record<string, unknown> = {};
       if (form.certificateDate) dto.certificateDate = form.certificateDate;
       if (form.operationsStartDate) dto.operationsStartDate = form.operationsStartDate;
+      if (form.pspNumber) dto.pspNumber = Number(form.pspNumber);
       if (form.codigoSujeto) dto.codigoSujeto = Number(form.codigoSujeto);
       if (form.noTariffReason.trim()) dto.noTariffReason = form.noTariffReason.trim();
       return filingsApi.updateOrg(orgId, dto);
@@ -43,6 +45,11 @@ function EntityDataCard({ org, orgId, isOrgAdmin }: { org: Organization; orgId: 
                 <Input id="operationsStartDate" type="date" value={form.operationsStartDate} disabled={!isOrgAdmin}
                   onChange={(e) => setForm({ ...form, operationsStartDate: e.target.value })} />
               </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="pspNumber">Número de inscripción en el Registro de PSP (el que figura en tu certificado, por ej. 34752)</Label>
+              <Input id="pspNumber" inputMode="numeric" value={form.pspNumber} disabled={!isOrgAdmin}
+                onChange={(e) => setForm({ ...form, pspNumber: e.target.value.replace(/\D/g, '') })} />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="codigoSujeto">Código de sujeto (opcional)</Label>

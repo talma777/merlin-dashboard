@@ -3,7 +3,9 @@ import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Download } from 'lucide-react';
 import { filingsApi } from '@/lib/api';
-import { FILING_STATUS, FilingDetail, errMsg, fmtPeriodo, useOrg } from '@/lib/filings';
+import {
+  CHANNEL_LABEL, FILING_STATUS, FilingDetail, FilingSummary, WEB_FORM_REGIMEN, errMsg, fmtIso, fmtPeriodo, useOrg,
+} from '@/lib/filings';
 import { formatDate, formatFileSize } from '@/lib/utils';
 import { Alert, Badge, Button, Card, CardContent, CardHeader, CardTitle, Input, Label, Select, Spinner, Textarea } from '@/components/ui';
 
@@ -21,6 +23,8 @@ export default function FilingDetailPage() {
     refetchInterval: (query) =>
       Date.now() < pollUntil.current || query.state.data?.status === 'UPLOADING' ? 3000 : false,
   });
+  // Las demás presentaciones del mismo período (una por canal), del listado.
+  const all = useQuery<FilingSummary[]>({ queryKey: ['filings', orgId], queryFn: () => filingsApi.list(orgId!), enabled: !!orgId });
   const [confirmedNotSent, setConfirmedNotSent] = useState(false);
   const [dryRunDone, setDryRunDone] = useState(false);
 
@@ -36,7 +40,7 @@ export default function FilingDetailPage() {
     qc.invalidateQueries({ queryKey: ['obligations', orgId] });
     qc.invalidateQueries({ queryKey: ['filings', orgId] });
   };
-  const approve = useMutation({ mutationFn: () => filingsApi.approve(orgId!, id!, { packageSha256: q.data!.zipSha256, declarationAccepted: accepted }), onSuccess: refresh });
+  const approve = useMutation({ mutationFn: () => filingsApi.approve(orgId!, id!, { packageSha256: q.data!.payloadSha256, declarationAccepted: accepted }), onSuccess: refresh });
   const submission = useMutation({ mutationFn: () => filingsApi.submission(orgId!, id!, { trackingNumber: tracking }), onSuccess: refresh });
   const finish = useMutation({
     mutationFn: () => filingsApi.result(orgId!, id!, { result, cup: cup || undefined, lote: lote || undefined, message: message || undefined }),
@@ -68,6 +72,9 @@ export default function FilingDetailPage() {
   const f = q.data;
   const st = FILING_STATUS[f.status];
   const ambiguous = f.status === 'FAILED' && !!f.failureReason?.startsWith('AMBIGUO:');
+  const isMft = f.channel === 'MFT';
+  const others = (all.data ?? []).filter((o) => o.periodo === f.periodo && o.id !== f.id);
+  const fileWord = isMft ? 'el ZIP' : 'el PDF';
   const canCancel = canWrite && ['PENDING_APPROVAL', 'QUEUED', 'FAILED', 'READY'].includes(f.status);
 
   return (
@@ -81,8 +88,25 @@ export default function FilingDetailPage() {
           <h1 className="text-2xl font-bold text-white tracking-tight">Presentación de {fmtPeriodo(f.periodo)}</h1>
           <p className="text-sm text-slate-400 mt-1">{f.labels.join(' · ')}</p>
         </div>
-        <Badge variant={st.variant}>{st.label}</Badge>
+        <div className="flex items-center gap-2">
+          <Badge variant="outline">{CHANNEL_LABEL[f.channel]}</Badge>
+          <Badge variant={st.variant}>{st.label}</Badge>
+        </div>
       </div>
+
+      {others.length > 0 && (
+        <Alert variant="info">
+          Este período se presenta en {others.length + 1} partes, cada una se aprueba y se envía por separado. Las otras:{' '}
+          {others.map((o, i) => (
+            <span key={o.id}>
+              {i > 0 && ', '}
+              <Link to={`/informativos/presentaciones/${o.id}`} className="underline">
+                {o.labels.join(' · ')} ({CHANNEL_LABEL[o.channel]}, {FILING_STATUS[o.status].label.toLowerCase()})
+              </Link>
+            </span>
+          ))}
+        </Alert>
+      )}
 
       {f.skipped && f.skipped.length > 0 && (
         <Alert variant="warning">
@@ -120,16 +144,38 @@ export default function FilingDetailPage() {
         <Card>
           <CardHeader><CardTitle>Enviar al BCRA</CardTitle></CardHeader>
           <CardContent className="space-y-4">
-            <ol className="list-decimal list-inside text-sm text-slate-300 space-y-1">
-              <li>Descargá el ZIP.</li>
-              <li>Ingresá a www3.bcra.gob.ar con el usuario de tu entidad y abrí “Servicio de Transferencia de archivos MFT”.</li>
-              <li>Elegí “Cargar”, seleccioná el ZIP y confirmá.</li>
-              <li>Copiá el Número de Seguimiento que te llega por mail y registralo acá.</li>
-            </ol>
+            {isMft ? (
+              <ol className="list-decimal list-inside text-sm text-slate-300 space-y-1">
+                <li>Descargá el ZIP.</li>
+                <li>Entrá a mft.bcra.gob.ar con el mismo usuario y clave que usás en www3.</li>
+                <li>Tocá “Cargar” y elegí el ZIP (solo se aceptan archivos .zip).</li>
+                <li>
+                  El número de seguimiento no aparece en pantalla: te llega por mail al email de la entidad y lo ves en
+                  “Seguimiento de presentaciones” de www3. Cuando lo tengas, registralo acá.
+                </li>
+              </ol>
+            ) : (
+              <div className="space-y-2">
+                <ol className="list-decimal list-inside text-sm text-slate-300 space-y-1">
+                  <li>Descargá el PDF.</li>
+                  <li>Entrá a www3.bcra.gob.ar, andá a “Carga de Información” y completá el formulario con estos datos:</li>
+                </ol>
+                <dl className="ml-6 grid grid-cols-[10rem_1fr] gap-y-1 text-sm bg-slate-900/60 border border-slate-800 rounded-lg p-3">
+                  <dt className="text-slate-500">Régimen</dt><dd className="text-slate-200">{WEB_FORM_REGIMEN}</dd>
+                  <dt className="text-slate-500">Fecha de la información</dt><dd className="text-slate-200">{fmtIso(f.periodo)}</dd>
+                  <dt className="text-slate-500">Opera</dt><dd className="text-slate-200">SI</dd>
+                  <dt className="text-slate-500">Tipo</dt><dd className="text-slate-200">{f.tipo === 'NORMAL' ? 'Normal' : 'Rectificativa'}</dd>
+                  <dt className="text-slate-500">Archivo a adjuntar</dt><dd className="text-slate-200 font-mono">{f.payloadFilename}</dd>
+                </dl>
+                <ol className="list-decimal list-inside text-sm text-slate-300 space-y-1" start={3}>
+                  <li>Confirmá el envío y registrá acá el resultado cuando lo veas en “Consulta de información presentada”.</li>
+                </ol>
+              </div>
+            )}
             {canWrite && (
               <div className="flex flex-wrap items-center gap-3">
                 <Button variant="secondary" onClick={() => download.mutate()} loading={download.isPending}>
-                  <Download className="w-4 h-4" /> Descargar ZIP
+                  <Download className="w-4 h-4" /> {isMft ? 'Descargar ZIP' : 'Descargar PDF'}
                 </Button>
                 <Button onClick={() => requestUpload.mutate({ confirmNotSubmitted: ambiguous && confirmedNotSent })}
                   disabled={ambiguous && !confirmedNotSent} loading={requestUpload.isPending}>
@@ -143,9 +189,9 @@ export default function FilingDetailPage() {
             {ambiguous && canWrite && (
               <Alert variant="warning">
                 <p className="mb-2">
-                  El intento anterior quedó en estado <strong>ambiguo</strong>: el BCRA pudo haber recibido el ZIP. Antes de
-                  reintentar, verificá en “Consulta de Seguimiento de Presentaciones” de www3 que <strong>no</strong> figure.
-                  Si sí figura, registrá abajo su número de seguimiento en lugar de reintentar.
+                  El intento anterior quedó en estado <strong>ambiguo</strong>: el BCRA pudo haber recibido {fileWord}. Antes de
+                  reintentar, verificá en {isMft ? '“Seguimiento de presentaciones”' : '“Consulta de información presentada”'} de www3
+                  que <strong>no</strong> figure. Si sí figura, registrá abajo su número de seguimiento en lugar de reintentar.
                 </p>
                 <label className="flex items-start gap-2">
                   <input type="checkbox" className="mt-1" checked={confirmedNotSent} onChange={(e) => setConfirmedNotSent(e.target.checked)} />
@@ -157,7 +203,7 @@ export default function FilingDetailPage() {
             {requestUpload.isSuccess && (
               <Alert variant="info">
                 {dryRunDone
-                  ? 'Prueba en curso: Merlin entra a www3 y deja el ZIP seleccionado sin enviarlo. El resultado aparece en el historial.'
+                  ? 'Prueba en curso: Merlin entra a www3 y deja el archivo seleccionado sin enviarlo. El resultado aparece en el historial.'
                   : 'Envío en curso: Merlin lo está cargando en www3. Esta pantalla se actualiza sola.'}
               </Alert>
             )}
@@ -181,11 +227,24 @@ export default function FilingDetailPage() {
         <Card>
           <CardHeader><CardTitle>Resultado del BCRA</CardTitle></CardHeader>
           <CardContent className="space-y-4">
-            <p className="text-sm text-slate-400">
-              Seguimiento {f.bcraTrackingNumber}. Podés pedirle a Merlin que consulte el estado en www3, o consultarlo vos en
-              “Consulta de Seguimiento de Presentaciones” y registrarlo acá.
-            </p>
-            {canWrite && (
+            {f.bcraTrackingNumber ? (
+              <p className="text-sm text-slate-400">
+                Seguimiento {f.bcraTrackingNumber}.{' '}
+                {isMft
+                  ? 'Podés pedirle a Merlin que consulte el estado en el BCRA, o verlo vos en “Seguimiento de presentaciones” de www3 y registrarlo acá.'
+                  : 'El resultado de este envío lo registrás a mano: lo ves en “Consulta de información presentada” de www3.'}
+              </p>
+            ) : isMft ? (
+              <p className="text-sm text-slate-400">
+                Archivo subido. El número de seguimiento todavía no figura; te llega por mail o lo ves en Seguimiento de presentaciones.
+              </p>
+            ) : null}
+            {!isMft && !f.bcraTrackingNumber && (
+              <p className="text-sm text-slate-400">
+                El resultado de este envío lo registrás a mano: lo ves en “Consulta de información presentada” de www3.
+              </p>
+            )}
+            {canWrite && isMft && (
               <div className="flex items-center gap-3">
                 <Button variant="secondary" onClick={() => requestSync.mutate()} loading={requestSync.isPending}>
                   Consultar resultado en el BCRA

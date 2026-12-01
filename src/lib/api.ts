@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { useAuthStore } from '@/stores/auth.store';
+import type { PrepareResponse } from './filings';
 
 export const api = axios.create({
   baseURL: (import.meta as any).env.VITE_API_URL || 'https://api.merlin.com.ar/api/v1',
@@ -135,7 +136,7 @@ export const filingsApi = {
   obligations: (orgId: string) => api.get(`${f(orgId)}/obligations`).then(r => r.data),
   syncObligations: (orgId: string) => api.post(`${f(orgId)}/obligations/sync`).then(r => r.data),
   prepare: (orgId: string, dto: { periodo: string; regimeKeys?: string[] }) =>
-    api.post(`${f(orgId)}/filings/no-movement`, dto).then(r => r.data),
+    api.post(`${f(orgId)}/filings/no-movement`, dto).then(r => r.data as PrepareResponse),
   list: (orgId: string) => api.get(`${f(orgId)}/filings`).then(r => r.data),
   get: (orgId: string, id: string) => api.get(`${f(orgId)}/filings/${id}`).then(r => r.data),
   approve: (orgId: string, id: string, dto: { packageSha256: string; declarationAccepted: boolean }) =>

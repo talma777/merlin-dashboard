@@ -5,6 +5,8 @@ export type FilingStatus =
   | 'READY' | 'PENDING_APPROVAL' | 'QUEUED' | 'UPLOADING' | 'RECEIVED'
   | 'ACCEPTED' | 'REJECTED' | 'FAILED' | 'CANCELLED';
 
+export type FilingChannel = 'MFT' | 'WEB_FORM';
+
 export interface Obligation {
   id: string;
   regimeKey: string;
@@ -26,7 +28,9 @@ export interface FilingSummary {
   regimeKeys: string[];
   labels: string[];
   skipped: { regimeKey: string; reason: string }[] | null;
-  zipSha256: string;
+  channel: FilingChannel;
+  payloadSha256: string;
+  payloadFilename: string;
   bcraTrackingNumber: string | null;
   bcraCup: string | null;
   bcraLote: string | null;
@@ -39,17 +43,25 @@ export interface FilingSummary {
 }
 
 export interface FilingDetail extends FilingSummary {
-  detalleXml: string;
+  /** Solo en el canal MFT; en el formulario web es null. */
+  detalleXml: string | null;
   events: { id: string; type: string; message: string | null; data: Record<string, unknown> | null; createdAt: string }[];
   artifacts: { id: string; kind: string; name: string; sizeBytes: number; sha256: string }[];
   declaration: { acceptedAt: string; userEmail: string; text: string } | null;
   declarationText: string | null;
 }
 
+/** Respuesta de "Preparar sin movimiento": una presentación por canal (1 o 2 por período). */
+export interface PrepareResponse {
+  filings: { filing: FilingSummary; declarationVersion: string | number; declarationText: string }[];
+  skipped: { regimeKey: string; reason: string }[];
+}
+
 export interface Organization {
   id: string;
   razonSocial: string;
   cuit: string;
+  pspNumber: number | null;
   codigoSujeto: number | null;
   certificateDate: string | null;
   operationsStartDate: string | null;
@@ -73,6 +85,14 @@ export const FILING_STATUS: Record<FilingStatus, { label: string; variant: Varia
   FAILED: { label: 'Falló el envío', variant: 'danger' },
   CANCELLED: { label: 'Cancelada', variant: 'default' },
 };
+
+export const CHANNEL_LABEL: Record<FilingChannel, string> = {
+  MFT: 'Servicio MFT',
+  WEB_FORM: 'Formulario web',
+};
+
+/** Texto de la opción del desplegable "Régimen" del formulario web de www3 (único régimen que hoy va por ese canal en modo "sin movimiento"). */
+export const WEB_FORM_REGIMEN = 'TRANSPARENCIA - COMISIONES TARIFARIO COMPLETO';
 
 export const OBLIGATION_STATUS: Record<ObligationStatus, { label: string; variant: Variant }> = {
   PENDING: { label: 'Pendiente', variant: 'warning' },
